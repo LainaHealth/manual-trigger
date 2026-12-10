@@ -18,25 +18,28 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Download continue file if exists
-      uses: actions/download-artifact@v7
-      continue-on-error: true
-      with:
-        name: ${{ inputs.RUN_NAME }}
-    - name: Check if continue file exists
+    # An earlier attempt of this run uploads the continue file, so its presence means the trigger job was
+    # re-run. The check lists the run's artifacts rather than downloading one: a download that finds
+    # nothing fails, and even with continue-on-error it leaves an error annotation on every first attempt.
+    - name: Check whether an earlier attempt released the jobs
       id: set_output
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RUN_NAME: ${{ inputs.RUN_NAME }}
       run: |
-        if [ -f "continue.txt" ]; then
-          echo "CONTINUE_JOBS=true" >> $GITHUB_OUTPUT
+        count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$RUN_NAME" --jq .total_count)
+        if [ "$count" -gt 0 ]; then
+          echo "CONTINUE_JOBS=true" >> "$GITHUB_OUTPUT"
           echo "Continue jobs :rocket:"
         else
-          echo "CONTINUE_JOBS=false" >> $GITHUB_OUTPUT
-          echo "Rerun manual trigger job to continue :recycle:" >> $GITHUB_STEP_SUMMARY
+          echo "CONTINUE_JOBS=false" >> "$GITHUB_OUTPUT"
+          echo "Rerun manual trigger job to continue :recycle:" >> "$GITHUB_STEP_SUMMARY"
           echo "Pausing before jobs :hourglass:"
           touch continue.txt
         fi
-      shell: bash
     - name: Upload continue file
+      if: steps.set_output.outputs.CONTINUE_JOBS == 'false'
       uses: actions/upload-artifact@v6
       with:
         name: ${{ inputs.RUN_NAME }}
